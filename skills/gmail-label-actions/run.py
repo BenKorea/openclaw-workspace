@@ -355,6 +355,25 @@ def resolve_participants(thread: dict, autocontact: bool | None = None, dry_run:
     return out
 
 
+# 메일 본문에 적힌 **첨부 암호**를 가린다 (2026-11-20, vault CLAUDE.md §암호화 첨부).
+# 암호화 첨부는 풀지 않고 원본만 보관하는데, 암호가 본문에 평문으로 남으면 파일과 열쇠가 같은 폴더에
+# 놓여 그 원칙이 무력해진다. 과검출을 피하려고 값의 모양을 좁힌다 — 키워드 뒤 가까이에 있는,
+# 숫자·특수문자가 섞인 ASCII 토큰만. "비밀번호 변경 안내"·"생년월일 6자리" 같은 문장은 남는다.
+# brainify.py 의 _PW_RE 와 **같은 규칙**이어야 한다(그쪽은 commit 시점의 2차 방어).
+_PW_RE = re.compile(
+    r"((?:비밀\s*번호|비번|암호|패스워드|열람\s*번호|pass\s*word|passwd|\bpw\b)"
+    r"(?:<[^>]{0,120}>|&nbsp;|[\s:：=\-–>\"'“”‘’\[\]()]|는|은|이|가|를|로|입니다|is|was){1,12}?)"
+    r"((?=[A-Za-z0-9!@#$%^&*_+~?-]*[0-9!@#$%^&*_+~?])[A-Za-z0-9!@#$%^&*_+~?-]{4,32})(?![A-Za-z0-9가-힣])",
+    re.I)
+
+
+def _redact_passwords(text: str) -> str:
+    try:
+        return _PW_RE.sub(lambda m: m.group(1) + "[암호 가림]", text)
+    except Exception:
+        return text          # 가림 실패가 캡처를 막지 않는다
+
+
 def build_thread_md(thread: dict, tid: str) -> str:
     """스레드 전 메시지 → 마크다운. 프론트매터(멱등성 키 + participants 신원) + 헤더 + 본문(시간순)."""
     msgs = sorted(thread.get("messages", []), key=lambda m: int(m.get("internalDate", "0") or 0))
@@ -383,7 +402,7 @@ def build_thread_md(thread: dict, tid: str) -> str:
     blocks = []
     for m in msgs:
         h = _headers(m.get("payload", {}))
-        body = (_find_text(m.get("payload", {})) or m.get("snippet", "")).strip()
+        body = _redact_passwords((_find_text(m.get("payload", {})) or m.get("snippet", "")).strip())
         blocks.append(
             f"### {h['date']}\n"
             f"**From:** {h['from']}  \n**To:** {h['to']}  \n**Subject:** {h['subject']}\n\n"
